@@ -1,0 +1,53 @@
+[project]
+name = "sarvam-assistant"
+version = "0.1.0"
+description = "Sarvam-powered LiveKit voice agent for appointment booking (Saarika STT, Sarvam-M LLM, Bulbul TTS)"
+requires-python = ">=3.10, <3.14"
+
+dependencies = [
+    "livekit-agents[silero,turn-detector]~=1.6",
+    "livekit-plugins-sarvam~=1.6",
+    # The Sarvam LLM plugin subclasses the OpenAI plugin's LLM (OpenAI-compatible
+    # chat-completions against https://api.sarvam.ai/v1). Declared explicitly so
+    # the dependency is pinned rather than relied on transitively.
+    "livekit-plugins-openai~=1.6",
+    "loguru",
+    "python-dotenv",
+    "httpx>=0.27",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+]
+
+# This is a runnable application, not a distributable library — do not try to
+# build/install the project itself, only its dependencies. Modules live under
+# src/ and are imported via pythonpath (pytest) or the script dir (agent.py).
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "B", "A", "C4", "UP", "SIM", "RUF"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# agent.py imports run after load_dotenv(".env.local") — env must load before
+# modules that read it at import time — and it holds intentional
+# fire-and-forget asyncio task refs whose lifetimes don't need pinning.
+"src/agent.py" = ["E402", "RUF006"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
