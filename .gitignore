@@ -4,7 +4,6 @@ __pycache__/
 .env.local
 .ruff_cache/
 .pytest_cache/
-uv.lock
 *.egg-info/
 # Local smoke-test audio artifacts (may contain synthesized speech)
 artifacts/
