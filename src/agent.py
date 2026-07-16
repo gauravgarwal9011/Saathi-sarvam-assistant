@@ -20,6 +20,9 @@ from dotenv import load_dotenv
 # deployment. Missing file is a no-op.
 load_dotenv(".env.local")
 
+import asyncio
+
+from livekit import api as lk_api
 from livekit.agents import (
     AgentServer,
     AgentSession,
@@ -33,6 +36,7 @@ from loguru import logger
 from appointment_agent import AppointmentAgent
 from client_config import SAMPLE_CLIENT
 from config import SarvamConfig
+from idle import IdleWatcher
 
 config = SarvamConfig.from_env()
 client = SAMPLE_CLIENT
@@ -88,6 +92,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     agent = AppointmentAgent(config=config, client=client, tts_engine=tts)
     await session.start(agent=agent, room=ctx.room)
+    agent._session = session  # lets the empty-response guard say a clarification
 
     # Clear _tts_playing when playback truly finishes (not at frame-gen time),
     # and reset the idle clock when the agent stops speaking on a model turn.
@@ -111,6 +116,37 @@ async def entrypoint(ctx: JobContext) -> None:
     )
     agent._is_system_message = False
     agent.last_activity = time.monotonic()
+
+    # M8: idle watcher — warn on silence, then hang up (remove SIP/participants
+    # and disconnect the room). Started after the greeting so the caller gets a
+    # full idle window to respond.
+    async def _say_system(text: str) -> None:
+        agent._is_system_message = True
+        try:
+            await session.say(text)
+        except Exception as e:
+            logger.warning(f"[idle] say failed: {e}")
+
+    async def _disconnect() -> None:
+        for p in list(ctx.room.remote_participants.values()):
+            try:
+                await ctx.api.room.remove_participant(
+                    lk_api.RoomParticipantIdentity(
+                        room=ctx.room.name, identity=p.identity
+                    )
+                )
+            except Exception as e:
+                logger.warning(f"[idle] remove participant failed: {e}")
+        await ctx.room.disconnect()
+
+    watcher = IdleWatcher(
+        agent,
+        warning_s=config.idle_warning_seconds,
+        timeout_s=config.idle_timeout_seconds,
+        say=_say_system,
+        disconnect=_disconnect,
+    )
+    agent._bg_tasks.add(asyncio.create_task(watcher.run()))
 
 
 if __name__ == "__main__":

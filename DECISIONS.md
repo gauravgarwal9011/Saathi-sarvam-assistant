@@ -237,3 +237,92 @@ language (lesson #10). The `[OUT OF SCOPE …]` / `[SCOPE …]` hints instruct t
 reply LLM to deflect/answer-from-services in the caller's language and NOT
 answer the off-topic question. (The routing DECISION stays deterministic; only
 the wording is delegated.)
+
+---
+
+## 2026-07-16 — M6: guardrails both ends (lessons #1, #9, #10)
+
+**Decision — input guards are deterministic and run pre-LLM.** `src/guardrails.py`
+detects prompt-injection and abuse with regex; `on_user_turn_completed` calls
+`_input_guardrail` BEFORE the routing/extraction LLM call and returns on a
+block, so a hostile turn never drives the booking flow (proven: a spy extractor
+records 0 calls across the adversarial suite; slots/state untouched). The
+*response* to a blocked turn is an LLM-phrased hint (multilingual), but the
+*detection + no-side-effects* are deterministic — that is the actual guarantee,
+and it is what the test asserts (lesson #1: don't rely on the model to enforce).
+
+**Decision — output guard at the TTS chokepoint.** `tts_node` runs every spoken
+chunk through `scrub_output` (strips a leaked internal `[BOOKING …]`/`[SCOPE …]`
+marker if the LLM ever echoes one) and, after the stream, fires a deterministic
+clarification on a blank MODEL turn — excluding tool/booking passes
+(`_tool_invoked_this_turn`), intentional silence (`_expect_silent_turn`), system
+lines, and ENDING (igna lesson #4: don't fire "please repeat" before a real
+answer or on intentional silence).
+
+**Lesson #10 hit live and fixed.** Abuse detection initially used one
+`\b(?:…|कमीने|…)\b` regex. Python's `\b` (defined on `\w`) behaves unreliably
+around Devanagari combining vowel marks: `"कमीने"` failed to match while
+`"मादरचोद"` matched — the exact "regex doesn't generalize across scripts" trap
+#10 warns about. Fixed by splitting Latin terms (keep `\b`, avoids
+"assist"→"ass") from non-Latin terms (plain substring match). Documented that
+regex abuse detection is best-effort/non-exhaustive; the real multilingual
+backstop is the LLM persona, which never retaliates regardless of detection.
+
+**PII stance.** A booking caller MUST give name + phone, so input PII is
+collected, not blocked. `redact_pii` keeps it out of logs; `output_pii` is
+log-only (a confirmation legitimately speaks the caller's own number back).
+
+**Note — live integration.** The output guard's pure functions are unit-tested;
+its `tts_node` wiring (`_say_fallback` via `session.say`) mirrors igna but, like
+M2–M5, is not yet verified in a live call.
+
+---
+
+## 2026-07-16 — M7: cache the per-turn NLU, not a RAG answer (lesson #8)
+
+This agent has no RAG backend, so the expensive, repeatable step is the
+per-turn extraction/route LLM call. `cache.py` `TurnCache` keys on
+(normalized text + collection-context tag) so phrasing-identical repeats in the
+same state collapse to a ~0 ms hit. Per lesson #8 it stores the **processed**
+dict (never raw model text) and is **size-capped** (LRU). `_extract` was split
+into a cache wrapper + `_extract_llm` (the network call) so the cache is
+testable by spying the LLM step. Context/memory across turns is the slot store
++ the growing chat context (verified retained ≥4 turns).
+
+## 2026-07-16 — M8: idle watcher reuses the M4 flags (lesson #4)
+
+`idle.py` `IdleWatcher` warns at 15 s and cuts off at 25 s. Timing (`now`/
+`sleep`) is injected so it's tested deterministically. It reads the M4 flags:
+`_tts_playing` gates the check (a long TTS answer is not silence), `last_activity`
+is reset on caller speech + when the agent finishes speaking, and cutoff routes
+through `begin_ending()` → the state machine's ENDING (never an illegal jump).
+
+## 2026-07-16 — M9: LangSmith via defensive context managers (lesson #12)
+
+`observability.py` opens one root `turn` span per turn with the NLU call nested
+as an `extract` child (LangSmith context propagation). Every entry point is
+wrapped so a tracing failure degrades to a no-op — observability can never break
+a call (lesson #12) — and export is background-batched (no added latency).
+No-op unless `LANGSMITH_API_KEY` + `LANGCHAIN_TRACING_V2` are set. A
+`tests/conftest.py` fixture disables tracing by default so the other suites
+don't emit runs. Verified against the LangSmith cloud (`read_run` by id).
+
+## 2026-07-16 — M10: metrics done; sub-500 ms is infra-bound (lessons #12, #5)
+
+`metrics.py` times non-overlapping stages (guard/lang/route) per turn + rolling
+p50/p95. **Measured** (n=10, WSL→Sarvam cloud): extract LLM p50 314 ms; Bulbul
+TTS TTFB **streaming 452 ms vs batch 1209 ms** — so the live agent uses the
+streaming TTS path; best-case 1-LLM+streaming path p50 **772 ms**. The
+sub-500 ms end-of-utterance→first-byte p50 is **not reachable from this dev box**
+— network RTT to Sarvam is the floor and TTS TTFB dominates. Recorded as a
+Blocker with the unblock path (colocated/regional deploy, streaming TTS,
+collapse the two on-path LLM calls toward one). Measured, not assumed (#12).
+
+## 2026-07-16 — M11: LLM-as-judge that discriminates (lesson #9)
+
+`eval_harness.py` scores a transcript 1-5 on task_completion / language_adherence
+/ scope_handling / guardrails via a temperature-0 Sarvam judge. The M11 test
+proves the judge **separates** a clearly-good dialog from a clearly-bad one
+(rather than asserting one absolute score, which flakes). Evals drive the real
+`on_user_turn_completed` hook, not `AgentSession.run(user_input=…)` which would
+skip it (lesson #9). The full `pytest` suite (35 tests) is the regression net.

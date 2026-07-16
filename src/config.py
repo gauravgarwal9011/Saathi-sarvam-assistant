@@ -59,10 +59,18 @@ class SarvamConfig:
     # shubh, ritu, pooja, priya, neha, ... Override via SARVAM_TTS_SPEAKER.
     tts_speaker: str = "priya"
 
-    # --- Idle handling (wired in M8) ---
+    # --- Guardrail messages (M6) ---
+    # Empty-model-turn fallback spoken deterministically (English, like idle
+    # messages — routing it through the LLM risks another empty response).
+    clarify_message: str = "Sorry, I didn't quite catch that. Could you please repeat?"
+
+    # --- Idle handling (M8) ---
     # Mission: end the call after 25 s of inactivity. Warn first, then cut off.
     idle_warning_seconds: int = 15
     idle_timeout_seconds: int = 25
+    # Spoken deterministically (English, like the clarify fallback).
+    idle_warning_message: str = "Are you still there? I'm happy to keep helping if you are."
+    idle_goodbye_message: str = "It seems you've stepped away, so I'll end the call now. Goodbye!"
 
     @classmethod
     def from_env(cls) -> SarvamConfig:

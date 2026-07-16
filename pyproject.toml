@@ -14,6 +14,7 @@ dependencies = [
     "loguru",
     "python-dotenv",
     "httpx>=0.27",
+    "langsmith>=0.1",
 ]
 
 [dependency-groups]
